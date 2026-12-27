@@ -1,5 +1,7 @@
 # ☀️ Nexus Solaire
 
+[![Discord](https://img.shields.io/discord/1586764429154975865?color=7289da&logo=discord&logoColor=white)](https://discord.gg/KV7V337FuM)
+
 Trois tableaux de bord solaires plein écran (style HUD) pour Home Assistant, pensés pour tablettes murales :
 
 | Page | Contenu |
