@@ -6,6 +6,14 @@
 >
 > ⭐ **Ce projet vous est utile ?** Mettez-lui une étoile, en haut à droite de cette page : cela aide les autres à le trouver.
 
+<img src="img/apercu-centrale.jpg" alt="Centrale solaire : panneaux, batteries, maison et réseau sur un seul écran" width="100%" />
+
+*La centrale : panneaux, batteries, maison et réseau sur un seul écran. Données de démonstration.*
+
+<img src="img/apercu-previsions.jpg" alt="Prévisions solaires : trajectoire du soleil, production prévue et météo" width="100%" />
+
+*Les prévisions : la course du soleil, la production attendue et la météo. Données de démonstration.*
+
 Trois tableaux de bord solaires plein écran (style HUD) pour Home Assistant, pensés pour tablettes murales :
 
 | Page | Contenu |
