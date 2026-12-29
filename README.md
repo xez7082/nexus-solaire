@@ -14,24 +14,45 @@
 
 *Les prévisions : la course du soleil, la production attendue et la météo. Données de démonstration.*
 
-Trois tableaux de bord solaires plein écran (style HUD) pour Home Assistant, pensés pour tablettes murales :
+<img src="img/apercu-suivi.jpg" alt="Suivi sur 20 ans : cadrans de production et d'économies, et production mois par mois" width="100%" />
+
+*Le suivi sur 20 ans : production, économies et comparaison des années. Données de démonstration.*
+
+<img src="img/apercu-calendrier.jpg" alt="Calendrier : une case par jour, plus claire quand il y a du soleil" width="100%" />
+
+*Le calendrier : une case par jour, plus claire quand il y a eu du soleil. Données de démonstration.*
+
+Quatre tableaux de bord solaires plein écran (style HUD) pour Home Assistant, pensés pour tablettes murales :
 
 | Page | Contenu |
 |---|---|
 | **Prévisions solaires** | trajectoire du soleil, azimut/élévation, prévisions Solcast, météo, vent, lune |
 | **Centrale solaire** | production par installation, consommation, réseau, parc de batteries, objectif mensuel |
 | **Économies solaires** | gains du jour / mois / année, amortissement, date de rentabilité |
+| **Suivi sur 20 ans** | chaque journée enregistrée toute seule, calendrier, comparaison des années, remboursement, factures, import et export Excel |
 
-**Tu utilises tes propres capteurs** : rien n'est écrit en dur. Chaque page a un bouton ⚙ qui liste tes entités.
+**Tu utilises tes propres capteurs** : rien n'est écrit en dur. Chaque page a un bouton ⚙ qui liste tes entités (dans le suivi : **Données → Mes capteurs**).
 
 ## Installation
 
 1. HACS → ⋮ → **Dépôts personnalisés** → colle l'URL de ce dépôt, catégorie **Intégration**.
 2. Télécharge **Nexus Solaire**, puis **redémarre** Home Assistant.
 3. *Paramètres → Appareils et services → Ajouter une intégration → Nexus Solaire*.
-4. Trois onglets apparaissent dans la barre latérale.
+4. Quatre onglets apparaissent dans la barre latérale.
 
-## Configuration des capteurs
+## Suivi sur 20 ans
+
+Ouvre l'onglet **Suivi sur 20 ans**, puis **Données → Mes capteurs** : choisis ta production, et si tu les as, le surplus et l'énergie achetée. C'est tout.
+
+- **Automatique** : la journée est enregistrée chaque soir à 23 h 50. Deux passages le lendemain ajoutent les données qui arrivent en retard, comme celles du Linky. Chaque passage relit les 10 derniers jours : une courte panne se rattrape seule.
+- **Une vraie base, chez toi** : les données sont rangées dans Home Assistant et incluses dans ses sauvegardes. Rien n'est envoyé ailleurs.
+- **Corrigeable** : un jour corrigé à la main n'est plus jamais modifié automatiquement.
+- **Excel** : importe ton ancien suivi (une feuille avec les colonnes `Date` et `Production`), et exporte tout quand tu veux.
+- **Remboursement** : indique le prix et la date de ton installation. L'estimation est remplacée par tes vraies mesures au bout d'un an.
+
+Les capteurs doivent être des capteurs d'énergie (Wh ou kWh) avec statistiques, comme ceux du tableau Énergie.
+
+## Configuration des autres pages
 
 Au premier lancement de chaque page, l'écran de réglages s'ouvre tout seul (ensuite : bouton ⚙ en bas à droite).
 Tape quelques lettres : la liste de **tes** entités se propose. Clique sur **Enregistrer**.
@@ -67,6 +88,7 @@ Les pages sont servies par Home Assistant lui-même : elles réutilisent la **se
 
 - *Valeurs « -- »* : l'entité choisie n'existe pas ou n'est pas numérique → vérifie-la dans ⚙.
 - *Page vide / 404* : redémarre HA après l'installation, et vérifie que l'intégration est ajoutée.
+- *Le suivi reste vide* : vérifie **Mes capteurs**, puis appuie sur **Rattraper**.
 - *Réinitialiser une page* : ⚙ → « Valeurs par défaut ».
 
-Licence MIT.
+Licence MIT. Le suivi utilise [SheetJS](https://sheetjs.com) (licence Apache 2.0) pour lire et écrire les fichiers Excel.
