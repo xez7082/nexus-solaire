@@ -8,8 +8,8 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
+from . import reglages as reglages_pages, suivi as suivi_page
 from .const import DOMAIN, PAGES, URL_BASE
-from .suivi import Suivi, enregistrer_commandes
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -19,10 +19,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await hass.http.async_register_static_paths(
             [StaticPathConfig(URL_BASE, str(Path(__file__).parent / "www"), False)]
         )
-        enregistrer_commandes(hass)
+        suivi_page.enregistrer_commandes(hass)
+        reglages_pages.enregistrer_commandes(hass)
         data["static"] = True
 
-    suivi = Suivi(hass)
+    reglages = reglages_pages.Reglages(hass)
+    await reglages.charger()
+    data["reglages"] = reglages
+
+    suivi = suivi_page.Suivi(hass)
     await suivi.charger()
     data["suivi"] = suivi
     for arret in suivi.programmer():
@@ -44,6 +49,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Retire les onglets (les fichiers statiques restent servis jusqu'au redémarrage)."""
     hass.data[DOMAIN].pop("suivi", None)
+    hass.data[DOMAIN].pop("reglages", None)
     for key in PAGES:
         frontend.async_remove_panel(hass, f"nexus-{key}")
     return True

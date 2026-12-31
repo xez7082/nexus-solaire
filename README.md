@@ -57,8 +57,8 @@ Les capteurs doivent être des capteurs d'énergie (Wh ou kWh) avec statistiques
 Au premier lancement de chaque page, l'écran de réglages s'ouvre tout seul (ensuite : bouton ⚙ en bas à droite).
 Tape quelques lettres : la liste de **tes** entités se propose. Clique sur **Enregistrer**.
 
-- Les réglages sont stockés dans le navigateur de l'appareil : ils survivent aux mises à jour HACS.
-- Pour une autre tablette : copie le **JSON** en bas de l'écran ⚙, puis colle-le avec « Appliquer le JSON ».
+- **Une seule fois pour tous tes appareils** : les réglages sont rangés dans Home Assistant et inclus dans ses sauvegardes. Une tablette déjà allumée les reprend en 5 minutes au plus.
+- **Tu viens de la version 1.1 ?** Rien à refaire : les réglages du premier appareil ouvert après la mise à jour servent à tous les autres. Ouvre donc d'abord celui qui est bien réglé.
 - Les pages « Centrale solaire » demandent aussi la liste de tes installations (`PLANTS`) et de tes batteries (`CELLS`) en JSON, avec un exemple pré-rempli.
 
 ### Capteurs attendus
@@ -69,7 +69,9 @@ Tape quelques lettres : la liste de **tes** entités se propose. Clique sur **En
 | Prévisions | pic / total du jour | kW / kWh (intégration *Solcast PV Forecast*) |
 | Prévisions | météo, vent, lune | `weather.*`, km/h, `sensor.moon_phase` |
 | Centrale | production totale, conso maison, réseau, import/export | W |
-| Centrale | production jour / mois, objectifs | kWh |
+| Centrale | production du jour | kWh (un capteur avec statistiques) |
+| Centrale | production du mois, meilleure et pire journée | *facultatif* : calculées depuis la production du jour |
+| Centrale | objectif du mois | kWh |
 | Centrale | gains jour / mois / année | € |
 | Centrale | batteries : SOC, puissance, température, énergie stockée | %, W, °C, kWh ou Wh |
 | Économies | gains (jour, mois, année, net annuel), tarif | €, €/kWh |

@@ -402,12 +402,12 @@ html, body { width: 100vw; height: 100vh; height: 100dvh; overflow: hidden; colo
 const ICON_DEF = '<path d="M3 11.5 12 4l9 7.5"></path><path d="M5.5 10v9.5a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V10"></path>';
 
 /* Valeurs par défaut génériques : à adapter dans l'écran ⚙ Réglages.
-   PLANTS : une ligne par installation (w = puissance en W, m = production du mois en kWh, max = puissance crête en W).
+   PLANTS : une ligne par installation (w = puissance en W, max = puissance crête en W).
    CELLS  : une ligne par batterie (cap en Wh ; stoU = 'kWh' ou 'Wh' selon l'unité du capteur « énergie stockée »).
    Options facultatives : icon (SVG), extra:{l,ls,ent,u,dec}, futur:true + arrivee:'texte'. */
 const CFG = NX.loadConfig({
   PLANTS:[
-    { n:'Installation 1', col:'#ffc040', w:'sensor.solar_1_power', m:'sensor.solar_1_energy_month', max:3000 }
+    { n:'Installation 1', col:'#ffc040', w:'sensor.solar_1_power', max:3000 }
   ],
   TOTAL:'sensor.solar_total_power',
   CONS:'sensor.house_power',
@@ -723,6 +723,18 @@ function setLive(on) {
   gid('live-t').textContent = on ? 'EN LIGNE' : 'CONNEXION…';
 }
 
+/* Sans capteur mensuel, le mois est calculé depuis le capteur de production du jour. */
+let moisCalc = null;
+async function calculerMois() {
+  if (!CFG.DAY || [CFG.MONTH, CFG.BEST_VAL, CFG.WORST_VAL].every(e => num(e) != null)) return;
+  try { moisCalc = await NX.mois(CFG.DAY); render(); } catch (e) {}
+}
+setInterval(calculerMois, 900000);
+const jourKwh = () => toKwh(CFG.DAY) ?? (moisCalc ? moisCalc.jour : null);
+const moisKwh = () => toKwh(CFG.MONTH) ?? (moisCalc ? moisCalc.avant + (jourKwh() ?? 0) : null);
+const meilleur = () => toKwh(CFG.BEST_VAL) ?? (moisCalc ? Math.max(...moisCalc.jours, jourKwh() ?? 0) : null);
+const pire = () => toKwh(CFG.WORST_VAL) ?? (moisCalc && moisCalc.jours.length ? Math.min(...moisCalc.jours) : null);
+
 function render() {
   let sum = 0, has = false;
   CFG.PLANTS.forEach((p, i) => {
@@ -772,7 +784,7 @@ function render() {
   else if (grid < -10) { fl.textContent = '⬆ injection ' + Math.round(-grid) + ' W'; fl.className = 'inj'; }
   else { fl.textContent = 'Flux réseau nul'; fl.className = 'nul'; }
 
-  const okwh = toKwh(CFG.MONTH);
+  const okwh = moisKwh();
   const omax = toKwh(CFG.OBJ_KWH);
   let opct = (okwh != null && omax > 0) ? (okwh / omax * 100) : num(CFG.OBJ_PCT);
   gid('o-pct').textContent = fmt(opct);
@@ -783,8 +795,8 @@ function render() {
   gid('k-day').textContent = fmt(toKwh(CFG.DAY), 1);
   gid('k-month').textContent = fmt(okwh, 1);
   gid('k-night').textContent = fmt(toKwh(CFG.NIGHT), 1);
-  gid('rec-min-v').textContent = fmt(toKwh(CFG.WORST_VAL) ?? num(CFG.WORST_VAL), 1);
-  gid('rec-max-v').textContent = fmt(toKwh(CFG.BEST_VAL) ?? num(CFG.BEST_VAL), 1);
+  gid('rec-min-v').textContent = fmt(pire(), 1);
+  gid('rec-max-v').textContent = fmt(meilleur(), 1);
 
   gid('k-eco-day').textContent = fmt(num(CFG.ECO_DAY), 2);
   gid('k-eco-month').textContent = fmt(num(CFG.ECO_MONTH), 1);
@@ -880,6 +892,7 @@ function connectWS() {
     } else if (m.type === 'result' && Array.isArray(m.result)) {
       m.result.forEach(s => { HA[s.entity_id] = s; });
       render();
+      calculerMois();
     } else if (m.type === 'event' && m.event?.event_type === 'state_changed') {
       const s = m.event.data.new_state;
       if (s) { HA[s.entity_id] = s; render(); }
@@ -893,12 +906,12 @@ function connectWS() {
 render();
 connectWS();
 NX.initSettings({ cfg: CFG, title: 'Réglages — Centrale solaire', getEntities: () => Object.keys(HA), labels: {
-  PLANTS: 'Installations solaires (JSON : n, col, w, m, max)',
+  PLANTS: 'Installations solaires (JSON : n, col, w, max)',
   CELLS: 'Batteries (JSON : n, sn, col, cap, soc, pow, temp, sto, stoU)',
   TOTAL: 'Production solaire totale (W)', CONS: 'Consommation maison (W)', GRID: 'Consommation réseau (W)',
-  AUTO: "Taux d'autoconsommation (%)", DAY: 'Production du jour (kWh)', MONTH: 'Production du mois (kWh)',
+  AUTO: "Taux d'autoconsommation (%)", DAY: 'Production du jour (kWh)', MONTH: 'Production du mois (kWh) — facultatif, calculée sinon',
   NIGHT: 'Conso réseau de nuit (kWh)', OBJ_PCT: 'Progression objectif mensuel (%)', OBJ_KWH: 'Objectif mensuel (kWh)',
-  BEST_VAL: 'Meilleure journée du mois (kWh)', WORST_VAL: 'Pire journée du mois (kWh)',
+  BEST_VAL: 'Meilleure journée du mois (kWh) — facultatif, calculée sinon', WORST_VAL: 'Pire journée du mois (kWh) — facultatif, calculée sinon',
   ECO_DAY: 'Gain du jour (€)', ECO_MONTH: 'Gain du mois (€)', ECO_YEAR: "Gain de l'année (€)",
   BAT_TOTAL: 'Puissance batteries totale (W)', BAT_SOC: 'Charge batteries totale (%)', BAT_STOCK: 'Capacité batteries totale',
   BAT_SOLAIRE: 'Flux : solaire (W)', BAT_MAISON: 'Flux : maison (W)', BAT_IMPORT: 'Flux : import réseau (W)', BAT_EXPORT: 'Flux : export réseau (W)' } });

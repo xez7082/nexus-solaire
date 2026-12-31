@@ -1,18 +1,20 @@
 /* Nexus Solaire — outils communs : authentification HA + écran de réglages.
- * Aucune donnée personnelle ici. La config de chaque page est stockée dans le
- * localStorage du navigateur (elle survit donc aux mises à jour HACS). */
+ * Aucune donnée personnelle ici. La config de chaque page est rangée dans Home
+ * Assistant et partagée par tous les appareils ; le navigateur en garde une copie
+ * pour s'afficher tout de suite, même si Home Assistant ne répond pas encore. */
 (function () {
   "use strict";
   const NX = (window.NX = {});
   const PAGE = (location.pathname.split("/").pop() || "page").replace(/\.html$/, "");
   const KEY = "nx_cfg:" + PAGE;
+  const ATTENTE = "nx_cfg_attente:" + PAGE;   // modifié ici, pas encore envoyé à Home Assistant
   const ENT = /^[a-z_]+\.[a-z0-9_]+$/;
 
   NX.wsUrl = () => (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/api/websocket";
 
   /* Jeton : 1) jeton longue durée saisi à la main, 2) session HA déjà ouverte
    * dans ce navigateur (même origine), rafraîchie si besoin, 3) saisie. */
-  NX.getToken = async function () {
+  NX.getToken = async function (silencieux) {
     let manual = "";
     try { manual = localStorage.getItem("ha_token") || ""; } catch (e) {}
     if (manual) return manual;
@@ -39,17 +41,81 @@
         return t.access_token;
       }
     } catch (e) {}
+    if (silencieux) return "";
     let k = window.prompt("Jeton d'accès longue durée Home Assistant (Profil → Sécurité) :");
     k = (k || "").trim();
     if (k) { try { localStorage.setItem("ha_token", k); } catch (e) {} }
     return k;
   };
 
+  /* Une commande WebSocket, sur une connexion à part de celle de la page. */
+  NX.call = async function (msg) {
+    const jeton = await NX.getToken(true);
+    if (!jeton) throw Error("pas de session");
+    return new Promise((ok, ko) => {
+      const s = new WebSocket(NX.wsUrl());
+      const fin = (f, v) => { clearTimeout(delai); s.onclose = null; try { s.close(); } catch (e) {} f(v); };
+      const delai = setTimeout(() => fin(ko, Error("Home Assistant ne répond pas")), 10000);
+      s.onclose = () => fin(ko, Error("connexion coupée"));
+      s.onmessage = ev => {
+        const m = JSON.parse(ev.data);
+        if (m.type === "auth_required") s.send(JSON.stringify({ type: "auth", access_token: jeton }));
+        else if (m.type === "auth_invalid") fin(ko, Error("jeton refusé"));
+        else if (m.type === "auth_ok") s.send(JSON.stringify(Object.assign({ id: 1 }, msg)));
+        else if (m.type === "result") m.success ? fin(ok, m.result) : fin(ko, Error((m.error || {}).code || "erreur"));
+      };
+    });
+  };
+
+  const lire = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  const poser = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} };
+  const lireCfg = () => { try { return JSON.parse(lire(KEY)); } catch (e) { return null; } };
+  // Même texte pour deux configs identiques, quel que soit l'ordre des clés.
+  const texte = v => JSON.stringify(v, (k, x) => x && typeof x === "object" && !Array.isArray(x)
+    ? Object.keys(x).sort().reduce((o, c) => { o[c] = x[c]; return o; }, {}) : x);
+  const envoyer = (data, siAbsent) => NX.call({ type: "nexus_solaire/reglages_ecrire", page: PAGE, data: data, si_absent: !!siAbsent });
+
+  /* Met d'accord cet appareil et Home Assistant. */
+  async function synchroniser() {
+    const ici = lireCfg();
+    if (ici && lire(ATTENTE)) { await envoyer(ici); poser(ATTENTE, null); return; }
+    let la = (await NX.call({ type: "nexus_solaire/reglages_lire", page: PAGE })).data;
+    if (!la) {
+      if (!ici) return;
+      // Première fois depuis la version 1.1 : les réglages de cet appareil servent à tous.
+      if ((await envoyer(ici, true)).ecrit) return;
+      la = (await NX.call({ type: "nexus_solaire/reglages_lire", page: PAGE })).data;
+    }
+    if (lire(ATTENTE) || texte(la) === texte(ici)) return;
+    const ov = document.getElementById("nx-ov");
+    if (ov && ov.style.display === "block") return;   // réglages en cours de saisie : on ne coupe pas
+    if (ici && !lire("nx_cfg_avant:" + PAGE)) poser("nx_cfg_avant:" + PAGE, JSON.stringify(ici));
+    poser(KEY, JSON.stringify(la));
+    if (texte(lireCfg()) === texte(la)) location.reload();
+  }
+  NX.sync = () => synchroniser().then(() => { NX.partage = true; }, () => { NX.partage = false; });
+
+  /* Production du mois en cours, d'après les statistiques d'un capteur d'énergie :
+   * { avant: total des jours finis (kWh), jours: [kWh par jour fini], jour: aujourd'hui } */
+  NX.mois = async function (capteur) {
+    const n = new Date(), minuit = new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime();
+    const r = await NX.call({
+      type: "recorder/statistics_during_period", start_time: new Date(n.getFullYear(), n.getMonth(), 1).toISOString(),
+      statistic_ids: [capteur], period: "day", types: ["change"], units: { energy: "kWh" }
+    });
+    if (!r[capteur]) return null;
+    const l = r[capteur].filter(x => x.change != null), jours = l.filter(x => x.start < minuit).map(x => x.change);
+    const auj = l.find(x => x.start >= minuit);
+    return { avant: jours.reduce((a, b) => a + b, 0), jours: jours, jour: auj ? auj.change : null };
+  };
+
   NX.loadConfig = function (defaults) {
-    let saved = null;
-    try { saved = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
+    const saved = lireCfg();
     NX.first = !saved;
     NX.defaults = defaults;
+    NX.pret = NX.sync();
+    setInterval(NX.sync, 300000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) NX.sync(); });
     return Object.assign({}, defaults, saved || {});
   };
 
@@ -95,7 +161,9 @@
       const h = document.createElement("h2"); h.textContent = opts.title || "Réglages"; box.appendChild(h);
       const p = document.createElement("p");
       p.textContent = "Choisis tes propres capteurs Home Assistant (la liste se complète pendant la frappe). " +
-        "Les réglages sont gardés dans ce navigateur : refais-les sur chaque tablette, ou copie le JSON en bas.";
+        (NX.partage === false
+          ? "Home Assistant ne répond pas encore : les réglages restent sur cet appareil et seront partagés dès que possible."
+          : "Les réglages sont rangés dans Home Assistant : fais-les une seule fois, tous tes appareils les reprennent.");
       box.appendChild(p);
       Object.keys(defaults).forEach(k => {
         const v = opts.cfg[k], d = defaults[k];
@@ -121,13 +189,17 @@
       mk("Appliquer le JSON", "", () => {
         try { persist(JSON.parse(ta.value)); } catch (e) { err.textContent = "JSON invalide : " + e.message; }
       });
-      mk("Valeurs par défaut", "", () => { try { localStorage.removeItem(KEY); } catch (e) {} location.reload(); });
+      mk("Valeurs par défaut", "", () => {
+        if (window.confirm("Remettre les valeurs par défaut sur tous tes appareils ?")) persist({});
+      });
       mk("Fermer", "", () => { ov.style.display = "none"; });
     }
-    function persist(obj) {
+    async function persist(obj) {
       const out = {};
       Object.keys(defaults).forEach(k => { if (obj[k] !== undefined) out[k] = obj[k]; });
-      try { localStorage.setItem(KEY, JSON.stringify(out)); } catch (e) {}
+      poser(KEY, JSON.stringify(out));
+      poser(ATTENTE, "1");
+      try { await envoyer(out); poser(ATTENTE, null); } catch (e) {}   // sinon : renvoyé au prochain passage
       location.reload();
     }
     function save() {
@@ -151,6 +223,6 @@
       build(); ov.style.display = "block";
     }
     gear.addEventListener("click", open);
-    if (NX.first) setTimeout(open, 2500);   // premier lancement : on guide l'utilisateur
+    if (NX.first) NX.pret.then(() => setTimeout(open, 2500));   // premier lancement : on guide l'utilisateur
   };
 })();
