@@ -55,11 +55,13 @@ Les capteurs doivent être des capteurs d'énergie (Wh ou kWh) avec statistiques
 ## Configuration des autres pages
 
 Au premier lancement de chaque page, l'écran de réglages s'ouvre tout seul (ensuite : bouton ⚙ en bas à droite).
-Tape quelques lettres : la liste de **tes** entités se propose. Clique sur **Enregistrer**.
+**Ton tableau Énergie est déjà rempli dans Home Assistant ? Ses capteurs sont repris automatiquement** : panneaux, réseau, batteries et prix du kWh. Vérifie-les, puis clique sur **Enregistrer**. Rien n'est enregistré sans ton accord.
+Pour les autres, tape quelques lettres : la liste de **tes** entités se propose. Clique sur **Enregistrer**.
 
 - **Une seule fois pour tous tes appareils** : les réglages sont rangés dans Home Assistant et inclus dans ses sauvegardes. Une tablette déjà allumée les reprend en 5 minutes au plus.
 - **Tu viens de la version 1.1 ?** Rien à refaire : les réglages du premier appareil ouvert après la mise à jour servent à tous les autres. Ouvre donc d'abord celui qui est bien réglé.
-- Les pages « Centrale solaire » demandent aussi la liste de tes installations (`PLANTS`) et de tes batteries (`CELLS`) en JSON, avec un exemple pré-rempli.
+- À compléter toi-même : la puissance crête de chaque installation (`max`, en W) et la capacité de chaque batterie (`cap`, en Wh).
+- La page « Centrale solaire » demande aussi la liste de tes installations (`PLANTS`) et de tes batteries (`CELLS`) en JSON, avec un exemple pré-rempli.
 
 ### Capteurs attendus
 
@@ -68,9 +70,10 @@ Tape quelques lettres : la liste de **tes** entités se propose. Clique sur **En
 | Prévisions | azimut, élévation | ° (intégration *Sun*, active par défaut) |
 | Prévisions | pic / total du jour | kW / kWh (intégration *Solcast PV Forecast*) |
 | Prévisions | météo, vent, lune | `weather.*`, km/h, `sensor.moon_phase` |
-| Centrale | production totale, conso maison, réseau, import/export | W |
-| Centrale | production du jour | kWh (un capteur avec statistiques) |
-| Centrale | production du mois, meilleure et pire journée | *facultatif* : calculées depuis la production du jour |
+| Centrale | production totale, réseau (positif = achat) | W ou kW |
+| Centrale | conso maison, import/export | *facultatif* : calculés depuis la production et le réseau |
+| Centrale | énergie des panneaux | kWh ou Wh (les mêmes que dans le tableau Énergie) |
+| Centrale | production du jour, du mois, meilleure et pire journée | *facultatif* : calculées depuis l'énergie des panneaux |
 | Centrale | objectif du mois | kWh |
 | Centrale | gains jour / mois / année | € |
 | Centrale | batteries : SOC, puissance, température, énergie stockée | %, W, °C, kWh ou Wh |

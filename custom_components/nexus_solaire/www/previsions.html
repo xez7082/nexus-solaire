@@ -226,7 +226,7 @@ function connectWS(){
 }
 gid('ttl').textContent=CFG.TITLE; gid('place').textContent=CFG.PLACE;
 render(); connectWS();
-NX.initSettings({cfg:CFG,title:'Réglages — Prévisions solaires',getEntities:()=>Object.keys(HA),labels:{
+NX.initSettings({cfg:CFG,title:'Réglages — Prévisions solaires',etats:()=>HA,labels:{
   TITLE:'Titre de la page',PLACE:'Lieu affiché (texte libre, optionnel)',WEATHER:'Entité météo (weather.*)',
   AZ:'Azimut du soleil (°)',EL:'Élévation du soleil (°)',PIC:'Prévision Solcast : pic du jour (kW)',
   TOT:'Prévision Solcast : total du jour (kWh)',WIND:'Vitesse du vent (km/h)',MOON:'Phase de la lune'}});

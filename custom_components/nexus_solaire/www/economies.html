@@ -418,7 +418,7 @@ const _ta=gid('tip-amort');
 if(_ta) _ta.setAttribute('data-tip','Net réel à date moins l’amortissement du matériel au prorata. Investissement '+Math.round(INVEST_TOTAL)+' € (panneaux '+Math.round(CFG.COUT_PANNEAUX)+' € / '+CFG.DUREE_PANNEAUX+' ans + batteries '+Math.round(CFG.COUT_BATTERIES)+' € / '+CFG.DUREE_BATTERIES+' ans ≈ '+Math.round(AMORT_AN)+' €/an). Négatif tant que les économies ne couvrent pas abonnement + usure du matériel.');
 gid('place').textContent=CFG.PLACE;
 initTips(); render(); loadHistory(); connectWS();
-NX.initSettings({cfg:CFG,title:'Réglages — Économies solaires',getEntities:()=>Object.keys(HA),labels:{
+NX.initSettings({cfg:CFG,title:'Réglages — Économies solaires',etats:()=>HA,deduire:e=>({TARIF:e.tarif}),labels:{
   PLACE:'Lieu affiché (texte libre, optionnel)',TOT:'Économies totales de l\'année (€)',DAY:'Gain du jour (€)',
   MONTH:'Gain du mois (€)',NET:'Gain net annuel (€)',TARIF:'Tarif de l\'électricité (€/kWh)',
   TARGET:'Objectif annuel (€)',ABONNEMENT_MENSUEL:'Abonnement mensuel (€)',COUT_PANNEAUX:'Coût des panneaux (€)',

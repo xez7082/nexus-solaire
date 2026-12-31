@@ -403,7 +403,7 @@ const ICON_DEF = '<path d="M3 11.5 12 4l9 7.5"></path><path d="M5.5 10v9.5a1 1 0
 
 /* Valeurs par défaut génériques : à adapter dans l'écran ⚙ Réglages.
    PLANTS : une ligne par installation (w = puissance en W, max = puissance crête en W).
-   CELLS  : une ligne par batterie (cap en Wh ; stoU = 'kWh' ou 'Wh' selon l'unité du capteur « énergie stockée »).
+   CELLS  : une ligne par batterie (cap en Wh ; inv:true si la puissance est positive à la décharge ; stoU = 'kWh' ou 'Wh' selon l'unité du capteur « énergie stockée »).
    Options facultatives : icon (SVG), extra:{l,ls,ent,u,dec}, futur:true + arrivee:'texte'. */
 const CFG = NX.loadConfig({
   PLANTS:[
@@ -413,6 +413,7 @@ const CFG = NX.loadConfig({
   CONS:'sensor.house_power',
   GRID:'sensor.grid_power',
   AUTO:'sensor.self_consumption_rate',
+  ENERGIE:'sensor.solar_energy_total',
   DAY:'sensor.solar_energy_today',
   MONTH:'sensor.solar_energy_month',
   NIGHT:'sensor.grid_energy_night',
@@ -453,7 +454,8 @@ const num = e => {
   const s = HA[e];
   if (!s || s.state === 'unavailable' || s.state === 'unknown') return null;
   const v = parseFloat(s.state);
-  return isNaN(v) ? null : v;
+  if (isNaN(v)) return null;
+  return s.attributes && s.attributes.unit_of_measurement === 'kW' ? v * 1000 : v;
 };
 const pw = p => num(p.w);
 const toKwh = entity => {
@@ -723,17 +725,45 @@ function setLive(on) {
   gid('live-t').textContent = on ? 'EN LIGNE' : 'CONNEXION…';
 }
 
-/* Sans capteur mensuel, le mois est calculé depuis le capteur de production du jour. */
+/* Sans capteur mensuel (ou du jour), le mois et le jour sont calculés depuis les capteurs d'énergie. */
+const sources = () => {
+  const l = String(CFG.ENERGIE || '').split(/[\s,;]+/).filter(e => HA[e]);
+  return l.length ? l : (HA[CFG.DAY] ? [CFG.DAY] : []);
+};
 let moisCalc = null;
 async function calculerMois() {
-  if (!CFG.DAY || [CFG.MONTH, CFG.BEST_VAL, CFG.WORST_VAL].every(e => num(e) != null)) return;
-  try { moisCalc = await NX.mois(CFG.DAY); render(); } catch (e) {}
+  const s = sources();
+  if (!s.length || [CFG.DAY, CFG.MONTH, CFG.BEST_VAL, CFG.WORST_VAL].every(e => num(e) != null)) return;
+  try { moisCalc = await NX.mois(s); render(); } catch (e) {}
 }
-setInterval(calculerMois, 900000);
+setInterval(calculerMois, 300000);
 const jourKwh = () => toKwh(CFG.DAY) ?? (moisCalc ? moisCalc.jour : null);
 const moisKwh = () => toKwh(CFG.MONTH) ?? (moisCalc ? moisCalc.avant + (jourKwh() ?? 0) : null);
 const meilleur = () => toKwh(CFG.BEST_VAL) ?? (moisCalc ? Math.max(...moisCalc.jours, jourKwh() ?? 0) : null);
 const pire = () => toKwh(CFG.WORST_VAL) ?? (moisCalc && moisCalc.jours.length ? Math.min(...moisCalc.jours) : null);
+
+/* Batteries : total des lignes quand il n'y a pas de capteur global. p > 0 = charge. */
+const puisBat = c => { const p = num(c.pow); return p == null ? null : (c.inv ? -p : p); };
+const totalBat = () => {
+  const l = ACTIFS.map(puisBat).filter(p => p != null);
+  return num(CFG.BAT_TOTAL) ?? (l.length ? l.reduce((a, b) => a + b, 0) : null);
+};
+const socBat = () => {
+  const l = ACTIFS.filter(c => num(c.soc) != null), cap = l.reduce((a, c) => a + c.cap, 0);
+  return num(CFG.BAT_SOC) ?? (cap ? l.reduce((a, c) => a + num(c.soc) * c.cap, 0) / cap : null);
+};
+
+/* Réglages proposés d'après le tableau Énergie de Home Assistant. */
+function deduire(e) {
+  const COULEURS = ['#ffc040', '#5dffae', '#52dcff', '#bb8cff', '#ff9d5c'];
+  if (!e.solaires.length && !e.batteries.length && !e.reseau) return {};
+  const seul = e.solaires.length === 1 ? e.solaires[0].w : '';
+  return {
+    PLANTS: e.solaires.map((s, i) => ({ n: s.n, col: COULEURS[i % 5], w: s.w, max: 3000 })),
+    TOTAL: seul, ENERGIE: e.solaires.map(s => s.e).join(', '), GRID: e.reseau, BAT_SOLAIRE: seul,
+    CELLS: e.batteries.map((b, i) => ({ n: b.n, sn: '', col: COULEURS[(i + 2) % 5], cap: 5120, soc: b.soc, pow: b.pow, inv: true, temp: b.temp, sto: '', stoU: 'kWh' }))
+  };
+}
 
 function render() {
   let sum = 0, has = false;
@@ -752,8 +782,9 @@ function render() {
   });
 
   const prod = num(CFG.TOTAL) ?? (has ? sum : null);
-  const cons = num(CFG.CONS);
   const grid = num(CFG.GRID);
+  // Sans capteur de consommation : ce que produisent les panneaux, plus le réseau, moins la charge des batteries.
+  const cons = num(CFG.CONS) ?? (prod != null && grid != null ? Math.max(0, prod + grid - (totalBat() || 0)) : null);
 
   const totalW = prod ?? sum;
   const totalPct = Math.min(100, Math.max(0, (totalW / TOTAL_MAX_POWER) * 100));
@@ -761,8 +792,9 @@ function render() {
   gid('tot-panel-fill').style.width = totalPct + '%';
 
   let auto = num(CFG.AUTO);
-  if ((auto == null || isNaN(auto)) && prod > 0 && cons > 0) {
-    auto = Math.min(100, (Math.min(prod, cons) / prod) * 100);
+  if ((auto == null || isNaN(auto)) && prod > 0 && (grid != null || cons > 0)) {
+    // Ce qui n'est pas envoyé au réseau est consommé sur place (maison ou batteries).
+    auto = grid != null ? Math.max(0, Math.min(100, (prod - Math.max(0, -grid)) / prod * 100)) : Math.min(100, (Math.min(prod, cons) / prod) * 100);
   }
   gid('auto-pct').textContent = (auto == null ? '--' : Math.round(auto));
   setArc('arc-auto', auto);
@@ -792,7 +824,7 @@ function render() {
   gid('o-max').textContent = fmt(omax);
   setSegments(opct);
 
-  gid('k-day').textContent = fmt(toKwh(CFG.DAY), 1);
+  gid('k-day').textContent = fmt(jourKwh(), 1);
   gid('k-month').textContent = fmt(okwh, 1);
   gid('k-night').textContent = fmt(toKwh(CFG.NIGHT), 1);
   gid('rec-min-v').textContent = fmt(pire(), 1);
@@ -802,15 +834,15 @@ function render() {
   gid('k-eco-month').textContent = fmt(num(CFG.ECO_MONTH), 1);
   gid('k-eco-year').textContent = fmt(num(CFG.ECO_YEAR), 0);
 
-  const bt = num(CFG.BAT_TOTAL);
-  const bsto = num(CFG.BAT_STOCK), bsoc = num(CFG.BAT_SOC);
+  const bt = totalBat(), bsoc = socBat();
+  const bsto = num(CFG.BAT_STOCK) ?? (bsoc == null ? null : bsoc / 100 * CAP_ACTIVE);
   gid('b-kwh').textContent = (bsto == null ? '--' : kwhFr(bsto));
   gid('b-cap').textContent = 'sur ' + kwhFr(CAP_ACTIVE) + ' kWh installés';
   gid('b-pct').textContent = (bsoc == null ? '--' : Math.round(bsoc));
 
   CFG.CELLS.forEach((c, i) => {
     if (c.futur) return;
-    const s = num(c.soc), p = num(c.pow), t = num(c.temp), st = num(c.sto);
+    const s = num(c.soc), p = puisBat(c), t = num(c.temp), st = num(c.sto);
 
     const rg = gid('brg-' + i), C = 2 * Math.PI * 18;
     if (rg) {
@@ -830,7 +862,7 @@ function render() {
     else { flv.style.color = 'var(--dim)'; flv.textContent = 'VEILLE'; }
     gid('bpw-' + i).textContent = w(p);
 
-    gid('bso-' + i).textContent = st == null ? '--' : (c.stoU === 'kWh' ? fr(st, 2) + ' kWh' : Math.round(st) + ' Wh');
+    gid('bso-' + i).textContent = st == null ? (s == null ? '--' : fr(s / 100 * c.cap / 1000, 2) + ' kWh') : (c.stoU === 'kWh' ? fr(st, 2) + ' kWh' : Math.round(st) + ' Wh');
 
     const tm = gid('btm-' + i);
     tm.textContent = t == null ? '--' : fr(t, 1) + ' °C';
@@ -842,8 +874,8 @@ function render() {
     }
   });
 
-  const bsol = num(CFG.BAT_SOLAIRE), bmai = num(CFG.BAT_MAISON);
-  const bimp = num(CFG.BAT_IMPORT), bexp = num(CFG.BAT_EXPORT);
+  const bsol = num(CFG.BAT_SOLAIRE) ?? prod, bmai = num(CFG.BAT_MAISON) ?? cons;
+  const bimp = num(CFG.BAT_IMPORT) ?? grid, bexp = num(CFG.BAT_EXPORT) ?? (grid == null ? null : -grid);
 
   gid('bn-sol').textContent = w(bsol);
   gid('bn-bat').textContent = w(bt);
@@ -905,11 +937,11 @@ function connectWS() {
 
 render();
 connectWS();
-NX.initSettings({ cfg: CFG, title: 'Réglages — Centrale solaire', getEntities: () => Object.keys(HA), labels: {
+NX.initSettings({ cfg: CFG, title: 'Réglages — Centrale solaire', etats: () => HA, deduire: deduire, labels: {
   PLANTS: 'Installations solaires (JSON : n, col, w, max)',
-  CELLS: 'Batteries (JSON : n, sn, col, cap, soc, pow, temp, sto, stoU)',
-  TOTAL: 'Production solaire totale (W)', CONS: 'Consommation maison (W)', GRID: 'Consommation réseau (W)',
-  AUTO: "Taux d'autoconsommation (%)", DAY: 'Production du jour (kWh)', MONTH: 'Production du mois (kWh) — facultatif, calculée sinon',
+  CELLS: 'Batteries (JSON : n, sn, col, cap, soc, pow, inv, temp, sto, stoU)',
+  TOTAL: 'Production solaire totale (W)', CONS: 'Consommation maison (W) — facultatif, calculée sinon', GRID: 'Réseau (W, positif = achat)',
+  AUTO: "Taux d'autoconsommation (%)", ENERGIE: "Capteurs d'énergie des panneaux (kWh, séparés par des virgules)", DAY: 'Production du jour (kWh) — facultatif, calculée sinon', MONTH: 'Production du mois (kWh) — facultatif, calculée sinon',
   NIGHT: 'Conso réseau de nuit (kWh)', OBJ_PCT: 'Progression objectif mensuel (%)', OBJ_KWH: 'Objectif mensuel (kWh)',
   BEST_VAL: 'Meilleure journée du mois (kWh) — facultatif, calculée sinon', WORST_VAL: 'Pire journée du mois (kWh) — facultatif, calculée sinon',
   ECO_DAY: 'Gain du jour (€)', ECO_MONTH: 'Gain du mois (€)', ECO_YEAR: "Gain de l'année (€)",

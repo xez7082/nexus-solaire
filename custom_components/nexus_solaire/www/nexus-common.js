@@ -95,18 +95,72 @@
   }
   NX.sync = () => synchroniser().then(() => { NX.partage = true; }, () => { NX.partage = false; });
 
-  /* Production du mois en cours, d'après les statistiques d'un capteur d'énergie :
+  /* Production du mois en cours, d'après les statistiques d'un ou plusieurs capteurs d'énergie
+   * (remis à zéro chaque jour ou non) :
    * { avant: total des jours finis (kWh), jours: [kWh par jour fini], jour: aujourd'hui } */
-  NX.mois = async function (capteur) {
-    const n = new Date(), minuit = new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime();
-    const r = await NX.call({
-      type: "recorder/statistics_during_period", start_time: new Date(n.getFullYear(), n.getMonth(), 1).toISOString(),
-      statistic_ids: [capteur], period: "day", types: ["change"], units: { energy: "kWh" }
+  NX.mois = async function (capteurs) {
+    const ids = [].concat(capteurs), n = new Date();
+    const minuit = new Date(n.getFullYear(), n.getMonth(), n.getDate());
+    const demander = (debut, period) => NX.call({
+      type: "recorder/statistics_during_period", start_time: debut.toISOString(),
+      statistic_ids: ids, period: period, types: ["change"], units: { energy: "kWh" }
     });
-    if (!r[capteur]) return null;
-    const l = r[capteur].filter(x => x.change != null), jours = l.filter(x => x.start < minuit).map(x => x.change);
-    const auj = l.find(x => x.start >= minuit);
-    return { avant: jours.reduce((a, b) => a + b, 0), jours: jours, jour: auj ? auj.change : null };
+    const mois = await demander(new Date(n.getFullYear(), n.getMonth(), 1), "day");
+    const auj = await demander(minuit, "5minute");
+    const parJour = {};
+    let jour = null;
+    ids.forEach(id => {
+      (mois[id] || []).forEach(x => {
+        if (x.change != null && x.start < minuit.getTime()) parJour[x.start] = (parJour[x.start] || 0) + x.change;
+      });
+      (auj[id] || []).forEach(x => { if (x.change != null) jour = (jour || 0) + x.change; });
+    });
+    const jours = Object.values(parJour);
+    if (!jours.length && jour == null) return null;
+    return { avant: jours.reduce((a, b) => a + b, 0), jours: jours, jour: jour };
+  };
+
+  /* Ce que l'utilisateur a déjà choisi dans le tableau Énergie de Home Assistant.
+   * etats : { entity_id: état }. Puissances : réseau > 0 = achat, batterie > 0 = décharge. */
+  NX.energie = async function (etats) {
+    const sources = (await NX.call({ type: "energy/get_prefs" })).energy_sources || [];
+    let reg = [];
+    const noms = {};
+    try {
+      reg = (await NX.call({ type: "config/entity_registry/list_for_display" })).entities || [];
+      (await NX.call({ type: "config/device_registry/list" })).forEach(d => { noms[d.id] = d.name_by_user || d.name; });
+    } catch (e) {}
+    const appareil = {}; reg.forEach(e => { appareil[e.ei] = e.di; });
+    const existe = id => (id && etats[id] ? id : "");
+    // Le seul capteur de ce genre sur le même appareil ; s'il y en a plusieurs, on ne devine pas.
+    const voisin = (id, genre, unites) => {
+      const d = appareil[id];
+      if (!d) return "";
+      const l = reg.filter(e => {
+        const a = e.di === d && etats[e.ei] && etats[e.ei].attributes;
+        return a && a.device_class === genre && unites.includes(a.unit_of_measurement);
+      });
+      return l.length === 1 ? l[0].ei : "";
+    };
+    const nom = (s, id, defaut) => s.name || noms[appareil[id]] || (etats[id] && etats[id].attributes.friendly_name) || defaut;
+    const r = { solaires: [], batteries: [], reseau: "", achat: "", surplus: "", tarif: "" };
+    sources.forEach(s => {
+      if (s.type === "solar") {
+        r.solaires.push({ n: nom(s, s.stat_energy_from, "Installation " + (r.solaires.length + 1)),
+          e: s.stat_energy_from, w: existe(s.stat_rate) || voisin(s.stat_energy_from, "power", ["W", "kW"]) });
+      } else if (s.type === "battery") {
+        const e = s.stat_energy_from || s.stat_energy_to;
+        r.batteries.push({ n: nom(s, e, "Batterie " + (r.batteries.length + 1)),
+          soc: voisin(e, "battery", ["%"]), pow: existe(s.stat_rate), temp: voisin(e, "temperature", ["°C"]) });
+      } else if (s.type === "grid") {
+        const de = (s.flow_from || [s])[0] || {}, vers = (s.flow_to || [s])[0] || {}, p = (s.power || [s])[0] || {};
+        r.achat = r.achat || de.stat_energy_from || "";
+        r.surplus = r.surplus || vers.stat_energy_to || "";
+        r.reseau = r.reseau || existe(p.stat_rate);
+        r.tarif = r.tarif || existe(de.entity_energy_price);
+      }
+    });
+    return r;
   };
 
   NX.loadConfig = function (defaults) {
@@ -136,10 +190,13 @@
 #nx-box button{min-height:48px;padding:0 20px;font-size:15px;font-weight:800;border:none;border-radius:12px;cursor:pointer;
  background:#2a3b52;color:#fff}
 #nx-box button.pri{background:#00c8d6;color:#03222a}
+#nx-box .nx-trouve{border-color:#5dffae;box-shadow:0 0 0 1px #5dffae}
+#nx-box #nx-info{font-size:15px;color:#5dffae;margin:12px 0 0;line-height:1.4}
 #nx-err{color:#ff8aa0;font-size:14px;margin-top:10px;min-height:18px}
 `;
 
-  /* opts : { cfg, labels:{CLE:'Libellé'}, getEntities:()=>[ids], title } */
+  /* opts : { cfg, labels:{CLE:'Libellé'}, etats:()=>({id:état}), title,
+   *          deduire:(tableau Énergie)=>({CLE:valeur}) (facultatif) } */
   NX.initSettings = function (opts) {
     const defaults = NX.defaults || {};
     const labels = opts.labels || {};
@@ -156,6 +213,30 @@
     const dl = document.createElement("datalist"); dl.id = "nx-ents"; document.body.appendChild(dl);
 
     const fields = {};
+    /* Remplit l'écran d'après le tableau Énergie. Rien n'est enregistré sans l'accord de l'utilisateur. */
+    async function proposer(premier) {
+      const info = document.getElementById("nx-info");
+      info.textContent = "Lecture de ton tableau Énergie…";
+      let part = {};
+      try {
+        for (let i = 0; i < 16 && !Object.keys(opts.etats()).length; i++) await new Promise(r => setTimeout(r, 500));
+        part = opts.deduire(await NX.energie(opts.etats()));
+      } catch (e) {}
+      const cles = Object.keys(part).filter(k => fields[k] && part[k] !== "" && part[k] != null && !(Array.isArray(part[k]) && !part[k].length));
+      if (!cles.length) {
+        info.textContent = premier ? "" : "Rien à reprendre : ton tableau Énergie est vide ou ne contient pas ces capteurs.";
+        return;
+      }
+      if (premier) Object.keys(defaults).forEach(k => {   // on retire les exemples qui n'existent pas chez toi
+        if (typeof defaults[k] === "string" && ENT.test(defaults[k]) && fields[k].value === defaults[k] && !opts.etats()[defaults[k]]) fields[k].value = "";
+        if (Array.isArray(part[k]) && !part[k].length) fields[k].value = "[]";
+      });
+      cles.forEach(k => {
+        fields[k].value = typeof part[k] === "object" ? JSON.stringify(part[k], null, 2) : part[k];
+        fields[k].classList.add("nx-trouve");
+      });
+      info.textContent = "✔ Trouvé dans ton tableau Énergie (en vert) : " + cles.map(k => (labels[k] || k).replace(/ \(.*/, "")).join(", ") + ". Vérifie, puis appuie sur Enregistrer.";
+    }
     function build() {
       box.textContent = "";
       const h = document.createElement("h2"); h.textContent = opts.title || "Réglages"; box.appendChild(h);
@@ -165,6 +246,11 @@
           ? "Home Assistant ne répond pas encore : les réglages restent sur cet appareil et seront partagés dès que possible."
           : "Les réglages sont rangés dans Home Assistant : fais-les une seule fois, tous tes appareils les reprennent.");
       box.appendChild(p);
+      if (opts.deduire) {
+        const b = document.createElement("button"); b.type = "button"; b.textContent = "Reprendre mon tableau Énergie";
+        b.onclick = () => proposer(false); box.appendChild(b);
+      }
+      const info = document.createElement("p"); info.id = "nx-info"; info.setAttribute("aria-live", "polite"); box.appendChild(info);
       Object.keys(defaults).forEach(k => {
         const v = opts.cfg[k], d = defaults[k];
         const lab = document.createElement("label"); lab.textContent = labels[k] || k; box.appendChild(lab);
@@ -217,10 +303,11 @@
     }
     function open() {
       dl.textContent = "";
-      (opts.getEntities ? opts.getEntities() : []).sort().forEach(id => {
+      Object.keys(opts.etats()).sort().forEach(id => {
         const o = document.createElement("option"); o.value = id; dl.appendChild(o);
       });
       build(); ov.style.display = "block";
+      if (NX.first && opts.deduire) proposer(true);
     }
     gear.addEventListener("click", open);
     if (NX.first) NX.pret.then(() => setTimeout(open, 2500));   // premier lancement : on guide l'utilisateur
